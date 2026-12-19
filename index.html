@@ -225,7 +225,7 @@ svg .phase{fill:none;stroke:var(--quiet);stroke-width:1.25}svg .phase-main{fill:
 </table></div></details>
 <p>On the systems side, the closest work is NNsight and NDIF, which give remote, deferred execution of interventions on large models. What we’d add is optimization across requests and over time (caching, reuse, keeping results valid across versions), not access.</p>
 <h3>What scale looks like</h3>
-<p><strong>The best-funded effort covered a tiny slice.</strong> Goodfire studied Qwen3.6-35B-A3B, which has about 5.26M neurons across 40 layers. They harvested activations over about 10B tokens and studied 2,734 neurons in depth, about 0.05% of the model (<a target="_blank" rel="noopener" href="https://www.goodfire.com/research/neurons-as-an-interpretable-basis">Neurons as an Interpretable Basis</a>).</p>
+<p><strong>The largest publicly available effort so far.</strong> Goodfire studied Qwen3.6-35B-A3B, which has about 5.26M neurons across 40 layers. They harvested activations over about 10B tokens and studied 2,734 neurons in depth, about 0.05% of the model (<a target="_blank" rel="noopener" href="https://www.goodfire.com/research/neurons-as-an-interpretable-basis">Neurons as an Interpretable Basis</a>).</p>
 <p><strong>What one full model would cost.</strong> My rough estimate for Qwen3-32B: 64 layers × 25,600 MLP neurons = 1.64M neurons, or 3.28M if each neuron’s positive and negative directions count separately.</p>
 <details><summary>Table: cost breakdown for one full model (Qwen3-32B)</summary><div class="d"><table>
 <thead>
