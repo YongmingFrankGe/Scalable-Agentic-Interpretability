@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scaling agentic interpretability</title><style>
+:root{--ink:#1f2328;--quiet:#5c636e;--line:#d8dee4;--accent:#2563eb;--bg:#fff;--soft:#f6f8fa}
+@media (prefers-color-scheme:dark){:root{--ink:#e6edf3;--quiet:#9da7b3;--line:#30363d;--bg:#0d1117;--soft:#161b22;--accent:#58a6ff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+main{max-width:780px;margin:0 auto;padding:40px 20px 80px}
+h1{font-size:30px;margin:0 0 4px}h2{font-size:22px;margin:44px 0 12px;padding-top:12px;border-top:1px solid var(--line)}h3{font-size:17px;margin:26px 0 8px}
+.byline{color:var(--quiet);margin:0}.hint{color:var(--quiet);font-size:14px;margin-top:10px}
+.tldr{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:4px 20px 8px;margin-top:24px}.tldr h2{border:0;margin-top:14px;padding-top:0}
+a{color:var(--accent)}ul,ol{padding-left:22px}li{margin:4px 0}
+details{border:1px solid var(--line);border-radius:8px;margin:10px 0;background:var(--bg)}
+summary{cursor:pointer;padding:8px 14px;color:var(--quiet);font-size:15px;list-style:none}summary::-webkit-details-marker{display:none}
+summary::before{content:"▸";display:inline-block;width:16px;transition:transform .15s}details[open]>summary::before{transform:rotate(90deg)}
+summary:hover{color:var(--ink)}.d{padding:0 16px 8px;font-size:15px}
+.group{margin:14px 0}.gt{font-weight:600;margin:0 0 4px}
+table{border-collapse:collapse;width:100%;font-size:13.5px;margin:8px 0;display:block;overflow-x:auto}th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}th{background:var(--soft)}
+figure{margin:20px 0}figure svg{width:100%;height:auto}figcaption{color:var(--quiet);font-size:13px}
+svg .ink{fill:var(--ink)}svg .quiet{fill:var(--quiet)}svg .grid{stroke:var(--line)}svg .axis{stroke:var(--quiet)}svg .ref{stroke:var(--quiet)}
+svg .band{fill:var(--accent);fill-opacity:.08}svg .accent{stroke:var(--accent)}svg .muted{stroke:#b9bcc2}svg .accentf{fill:var(--accent)}svg .mutedf{fill:#b9bcc2}
+svg .phase{fill:none;stroke:var(--quiet);stroke-width:1.25}svg .phase-main{fill:var(--accent);fill-opacity:.1;stroke:var(--accent);stroke-width:2}svg .gate{fill:none;stroke:var(--quiet);stroke-width:1.25}
+</style></head>
+<body><main><header><h1>Scaling agentic interpretability</h1><p class="byline">Frank Ge · draft proposal · December 18, 2026</p><p class="hint">Main points are shown; click any ▸ line to expand the details behind it.</p></header><section class="tldr"><h2>Summary</h2><p>I think interpretability is about to become a scale problem, and I want to work on it from the systems side. Agents can now do interp work way beyond what any human team can handle, but the search space doesn’t shrink: more units, more inputs, more hypotheses, and a new model version every few weeks. I don’t think whether or how agents can handle interp is the problem yet. Clarifying this workload should be the first step. I want to build a framework that measures how interp agents work and where the cost goes, and only after that optimize. This way, it can grow as more interp tools become available and more models need interp.</p>
+<p>For a rough sense of scale: explaining every MLP neuron of Qwen3-32B with an agent would cost somewhere between about $2k and $400k in agent tokens alone, scaling our measured per-unit cost. The deepest public neuron study so far looked closely at about 2,700 of 5.26M neurons in one model.</p>
+<p>I’d like this to become two papers: a framework/evaluation paper first, then a systems paper on caching, query tools over activations and version-aware recompute.</p></section><section><h2>What interpretability needs to do</h2><p>My understanding of the interpretability need is as follows:</p>
+<ol>
+<li><strong>Explore.</strong> For any kind of deep network, what does each neuron, feature, head or piece of the weights compute? This is the exploratory, bottom-up side.</li>
+<li><strong>Probe.</strong> Given an (input, output) pair, which parts of the network are responsible? This is the targeted, top-down side.</li>
+<li><strong>Dynamics.</strong> What changed between two versions of a model, after a fine-tune, an RL run, a continual update or a personal copy?</li>
+</ol><details><summary>Why these are needed, practically</summary><div class="d"><p>If we can do the Explore:</p>
+<ul>
+<li>We ease a lot of the AI safety concern, because we know what the model can represent, not only what it says.</li>
+<li>We understand the true capacity of the model.</li>
+<li>We can learn from the model ourselves. Goodfire already found a new class of Alzheimer’s biomarkers by reading a model’s features.</li>
+<li>We can start designing training instead of only growing models.</li>
+</ul>
+<p>If we can do the Probe:</p>
+<ul>
+<li>We can debug and fix, either through training data or by realizing what more is needed from the model.</li>
+<li>We can monitor every model call and make sure the activations aren’t concerning.</li>
+<li>We can set up guardrails.</li>
+<li>We can audit after something goes wrong.</li>
+<li>We can catch a model that is right for the wrong reason (shortcuts, eval awareness) before it ships.</li>
+</ul>
+<p>If we can understand the Dynamics:</p>
+<ul>
+<li>We can gate releases: did this fine-tune add a hidden behavior?</li>
+<li>We can keep explanations and monitors valid from one version to the next.</li>
+<li>Personal or continually learning models, potentially personal AGI, become something we can audit at all.</li>
+</ul></div></details><p>Technically, if Explore were solved, we wouldn’t need Probe. But is that the case? It never is. Think about a normal engineering system: we understand exactly how each piece works, and we still need debugging, because failures come from how the pieces combine in a specific context. Model components are worse, since their meaning depends on context, and the model keeps changing, so whatever we understand goes stale.</p><details><summary>A philosophical framing</summary><div class="d"><p>From a philosophy perspective, the first need is the metaphysics of the model: what is actually in there. The field hasn’t even agreed on the basic unit yet (neurons, dictionary features, circuits). The second and third are epistemology: how we come to know why the model does what it does, the same way human beings try to understand the world.</p></div></details></section><section><h2>Why it was hard before agents</h2><p>However, we all know it's really hard to achieve either.</p><details><summary>For Explore: intuition-driven, a huge search space, no transfer across scale, no ground truth, unit-dependent answers</summary><div class="d"><ol>
+<li>It’s hypothesis and intuition driven. People prepare lots of inputs, see which neurons fire and come up with theories, so it really depends on research taste.</li>
+<li>The search space is huge. With superposition, and recursive learning during training, one unit in a high-dimensional space can have several jobs, and the weak ones never show up in the top examples.</li>
+<li>Conclusions from small models don’t transfer to larger ones, because larger models learn things in different ways.</li>
+<li>There’s no ground truth, and even checking explanations is expensive. Having people rate explanations for a few thousand neurons can cost around $1M (<a target="_blank" rel="noopener" href="https://arxiv.org/html/2506.07985">Oikarinen et al.</a>).</li>
+<li>The answer depends on the unit you pick. Neurons, SAE features and transcoder features give different pictures, and every dictionary has to be retrained for every model and version.</li>
+</ol></div></details><details><summary>For Probe: full traces, many tasks, approximate and costly attribution, controls for every claim</summary><div class="d"><ol>
+<li>We need to be able to trace through the entire inference, across layers, attention and many token positions.</li>
+<li>We have to do it at scale across many tasks, so we can cross-reference and cross-validate instead of reading off one example.</li>
+<li>Attribution is approximate and expensive: backward passes per prompt, linear approximations, pruning thresholds.</li>
+<li>Every claim needs controls. Counterfactual inputs (“what if this token changed?”) multiply the cost of each finding.</li>
+<li>Behaviors are distributional and nonlinear. One trace is an anecdote.</li>
+</ol></div></details></section><section><h2>What agents change, and why scale doesn't go away</h2><details><summary>What agents change: interp turns from a craft into a measurable workload</summary><div class="d"><p>Now with agents and auto-interp, we can surely go way beyond what humans could handle:</p>
+<ol>
+<li>Powerful agents already know the interp tools.</li>
+<li>Agents run the interp loop automatically and in parallel, and they can reason well enough to propose hypotheses and test them.</li>
+<li>Agents can share what they learn about a model with each other.</li>
+</ol>
+<p>Therefore:</p>
+<ol>
+<li>Interp turns from a craft into a workload: repeatable and measurable, so we can profile and optimize it like any other system.</li>
+<li>Agents can write inputs that no corpus contains. Goodfire’s agents wrote inputs that push a neuron past its corpus maximum for 94% of neurons (<a target="_blank" rel="noopener" href="https://www.goodfire.com/research/neurons-as-an-interpretable-basis">Neurons as an Interpretable Basis</a>).</li>
+<li>Agents can write explanations as code, so checking them becomes automatic.</li>
+</ol></div></details><p>However, the scalability problem doesn't go away:</p><ol>
+<li>There are infinitely many hypotheses to test.</li>
+<li>There are infinitely many input prompts you can try to check the activations.</li>
+<li>Checking grows with both. Every hypothesis needs evidence, so cost scales with hypotheses × inputs.</li>
+<li>As data grows, the model’s behavior can shift significantly, and whatever we explained for one version stops being valid.</li>
+<li>If continual learning or personal AGI becomes real, every personal model could be its own. How do we make sure it doesn’t blow up, and that we can still understand all of them and guarantee they’re safe?</li>
+<li>At population scale, the agent itself becomes the main bill: the tokens to explain millions of units cost more than the GPU time to harvest their activations.</li>
+<li>Multimodal and embodied models make it worse. One image is hundreds of tokens, and a robot trajectory is thousands of steps.</li>
+</ol><p>We have all these methods (probing, SAEs, transcoders, attribution graphs), but they change the unit of analysis, not the scale. Each one still needs activations harvested over huge corpora, and has to be redone for every model and version. I think we have to solve scalability, because otherwise there’s no way we can afford this search space.</p></section><section><h2>Evidence and assumptions</h2><p>Here's the evidence I have so far, and the assumptions I want us to test.</p><h3>What existing work found, and the questions it leaves open</h3><p>Before our own numbers, here’s what the closest work already shows, and the problems it raises that this project has to deal with.</p><div class="group"><p class="gt">Agentic auto-interp already exists, but cost is only reported on the side.</p><p>I think what’s missing is a detailed breakdown of where the cost goes. Per operation (harvest, search, run, attribute, train a dictionary, verify), per stage of the agent’s workflow (plan, think, execute, pivot), and per harness design, on both the agent side and the model side, and how all of it scales with model size.</p><details><summary>Evidence</summary><div class="d"><ul>
+<li><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2605.01555">InterpAgent</a> (2026) runs a hypothesis-test-refine loop on SAE features: 13 LLM calls and about 17k tokens per feature, 34× the cost of one-shot labeling, still about $0.006 per feature. Cost lives in an appendix, and model-side compute isn’t counted.</li>
+<li><a target="_blank" rel="noopener" href="https://aclanthology.org/2026.findings-emnlp.725.pdf">AgenticInterpBench</a> (EMNLP Findings 2026) explains 84 semi-synthetic circuits. It reports API dollars for the whole run only and leaves about 10 GPU-hours of self-hosted compute out of the dollar figure.</li>
+</ul></div></details></div><div class="group"><p class="gt">The way explanations are scored is itself under question.</p><p>What this means for us: a cost-quality curve is only as good as its quality axis. Scorer validity has to be a first-class part of the framework, not a footnote: explanation-free baselines, a judge from a different model family, length control, and planted ground truth.</p><details><summary>Evidence</summary><div class="d"><ul>
+<li>On token-driven SAE latents, simulation scores mostly reward naming the trigger token. Once the token is named, swapping a true explanation for a false one barely changes the score (<a target="_blank" rel="noopener" href="https://neurips.cc/virtual/2026/166016">Autointerp Simulation Scores Track Token Naming, Not Explanation Truth</a>, NeurIPS 2026 workshop).</li>
+<li>Scorers can succeed without reading the explanation at all. On Neuronpedia’s stored GPT-2 fuzzing runs, a rule that only counts marked tokens beats the stored LLM scorers, 0.969 vs 0.838 balanced accuracy. The author recommends reporting every score next to the best explanation-free rule (<a target="_blank" rel="noopener" href="https://arxiv.org/abs/2610.37676">Scoring Explanations Without Reading Them</a>, 2026).</li>
+<li>Replication-based evaluation of interp agents hides memorization, superficial cues, and subjective or incomplete ground truth (<a target="_blank" rel="noopener" href="https://arxiv.org/abs/2603.20101">Pitfalls in Evaluating Interpretability Agents</a>, 2026).</li>
+<li>Our own first run hit the same wall from another side: one normalization choice flipped the conclusion.</li>
+</ul></div></details></div><div class="group"><p class="gt">Cost-aware agent evaluation is standard elsewhere, and measuring cost is harder than it looks.</p><p>What this means for us: the lens isn’t new. What’s new is applying it to interpretability, where part of the cost sits in the model being studied, not the agent.</p><details><summary>Evidence</summary><div class="d"><ul>
+<li><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2510.11977">HAL</a> and <a target="_blank" rel="noopener" href="https://arxiv.org/abs/2407.01502">AI Agents That Matter</a> argue that benchmarks must report accuracy and cost together, and recent coding and data-agent benchmarks now plot cost–accuracy frontiers.</li>
+<li>A 2026 study lists <a target="_blank" rel="noopener" href="https://arxiv.org/abs/2612.15434">six pitfalls in measuring the cost of coding agents</a>. We hit one directly: Claude Code’s streamed usage under-counted output tokens, so cost was off by 1.5–1.9×.</li>
+</ul></div></details></div><div class="group"><p class="gt">The labs see scale as the question, but don’t publish costs.</p><p>What this means for us: nobody independent measures cost across methods and scales. That’s the gap a public framework fills, and it complements what Goodfire builds rather than competing with it.</p><details><summary>Evidence</summary><div class="d"><ul>
+<li>Goodfire expects interpretability “scaling laws” and names human verification as the main bottleneck for research agents (<a target="_blank" rel="noopener" href="https://www.goodfire.com/blog/you-and-your-research-agent">You and Your Research Agent</a>). Their neuron study doesn’t report cost. Harvesting one layer of Kimi K2 Thinking over 3B tokens took about 33 TB compressed (<a target="_blank" rel="noopener" href="https://www.goodfire.ai/blog/interpretability-infra-at-frontier-scale">Interpretability Infrastructure at Frontier Scale</a>).</li>
+<li>Their cost work targets specific methods: inside-out monitors cost about $185 per million exchanges, vs $5,420 for a cheap model checking every step (<a target="_blank" rel="noopener" href="https://techcrunch.com/?p=3175658">TechCrunch</a>).</li>
+</ul></div></details></div><details><summary>Comparison with prior work (table)</summary><div class="d"><table>
+<thead>
+<tr>
+<th>Work</th>
+<th>What it measures</th>
+<th>Cost reported</th>
+<th>Problem it leaves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2309.03886">FIND</a> (2023)</td>
+<td>Agents describing synthetic functions</td>
+<td>No</td>
+<td>Real models, cost</td>
+</tr>
+<tr>
+<td><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2605.01555">InterpAgent</a> (2026)</td>
+<td>Agentic loop on SAE features</td>
+<td>LLM tokens, appendix</td>
+<td>Model-side cost, scale</td>
+</tr>
+<tr>
+<td><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2602.22755">AuditBench</a> (2026)</td>
+<td>Agents finding hidden behaviors in 56 fine-tuned models</td>
+<td>No</td>
+<td>Cost per tool and stage</td>
+</tr>
+<tr>
+<td><a target="_blank" rel="noopener" href="https://aclanthology.org/2026.findings-emnlp.725.pdf">AgenticInterpBench</a> (2026)</td>
+<td>Agents explaining 84 small circuits</td>
+<td>API dollars for the run; GPU excluded</td>
+<td>Model-side cost, real models</td>
+</tr>
+<tr>
+<td><a target="_blank" rel="noopener" href="https://github.com/EleutherAI/delphi">Delphi</a> (EleutherAI)</td>
+<td>Open auto-interp pipeline for SAE features</td>
+<td>Cost estimates</td>
+<td>Agentic loops, per-stage cost</td>
+</tr>
+<tr>
+<td><a target="_blank" rel="noopener" href="https://gwern.net/doc/www/transluce.org/6c2fbae2fa9fde8568197325cfcd9709487c70d4.html">Transluce neuron descriptions</a> (2024)</td>
+<td>Every Llama-3.1-8B neuron, fine-tuned 8B explainer</td>
+<td>Cheap by design</td>
+<td>Agentic exploration, cost across scale</td>
+</tr>
+<tr>
+<td><a target="_blank" rel="noopener" href="https://www.goodfire.com/research/neurons-as-an-interpretable-basis">Goodfire neuron study</a> (2026)</td>
+<td>Agent pipeline over 5.26M neurons, 2,734 in depth</td>
+<td>Not reported</td>
+<td>Open pipeline, measured cost</td>
+</tr>
+<tr>
+<td><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2510.11977">HAL</a></td>
+<td>Accuracy × cost for general agents</td>
+<td>Yes</td>
+<td>Not applied to interpretability</td>
+</tr>
+<tr>
+<td><a target="_blank" rel="noopener" href="https://www.neuronpedia.org/blog/interp-engine">Neuronpedia interp-engine</a> (2026)</td>
+<td>Fast, standardized forward passes with hooks</td>
+<td>Throughput</td>
+<td>Something to build on</td>
+</tr>
+</tbody>
+</table>
+<p>On the systems side, the closest work is NNsight and NDIF, which give remote, deferred execution of interventions on large models. What we’d add is optimization across requests and over time (caching, reuse, keeping results valid across versions), not access.</p></div></details><h3>What scale looks like</h3><p><strong>The best-funded effort covered a tiny slice.</strong> Goodfire studied Qwen3.6-35B-A3B, which has about 5.26M neurons across 40 layers. They harvested activations over about 10B tokens and studied 2,734 neurons in depth, about 0.05% of the model (<a target="_blank" rel="noopener" href="https://www.goodfire.com/research/neurons-as-an-interpretable-basis">Neurons as an Interpretable Basis</a>).</p><details><summary>What one full model (Qwen3-32B) would cost</summary><div class="d"><p><strong>What one full model would cost.</strong> My rough estimate for Qwen3-32B: 64 layers × 25,600 MLP neurons = 1.64M neurons, or 3.28M if each neuron’s positive and negative directions count separately.</p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Assumption</th>
+<th>Estimate</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Harvest forward pass</td>
+<td>10B tokens, 40% of H100 peak</td>
+<td>~456 GPU-hours, ~$1.2k–$2k</td>
+</tr>
+<tr>
+<td>Store every activation</td>
+<td>fp16</td>
+<td>~33 PB (infeasible)</td>
+</tr>
+<tr>
+<td>Store top examples only</td>
+<td>14k examples per pole</td>
+<td>~460 GB</td>
+</tr>
+<tr>
+<td>Agent tokens, one-shot Haiku</td>
+<td>$0.0004 per unit, measured on GPT-2</td>
+<td>~$1.3k</td>
+</tr>
+<tr>
+<td>Agent tokens, agent Sonnet</td>
+<td>$0.023 per unit, measured on GPT-2</td>
+<td>~$74k</td>
+</tr>
+<tr>
+<td>Agent tokens, agent Opus</td>
+<td>$0.077 per unit, measured on GPT-2</td>
+<td>~$253k</td>
+</tr>
+</tbody>
+</table>
+<p>Sources for the cost inputs: <a target="_blank" rel="noopener" href="https://huggingface.co/glowsenior/s-pp/blob/main/config.json">Qwen3-32B configuration</a>, <a target="_blank" rel="noopener" href="https://platform.claude.com/docs/en/about-claude/pricing">Claude API pricing</a>, <a target="_blank" rel="noopener" href="https://runpod.io/articles/alternatives/best-gpu-cloud-providers-for-ai-and-ml">RunPod H100 pricing</a>.</p>
+<p>The per-unit agent costs come from our GPT-2 run, where units are easy and episodes short. Harder units in bigger models will need longer episodes, so treat these as a floor. Attribution graphs, transcoder training and image tokens aren’t counted, and they all add GPU cost on top.</p></div></details><p><strong>Assumptions I want to test:</strong></p>
+<ol>
+<li>Cost per unit scales predictably with model size. If it does, we can measure on 0.6B to 8B models, check a few 32B units and extrapolate.</li>
+<li>At population scale, agent tokens dominate, unless agents call expensive tools like attribution graphs or transcoders. So which tool an agent picks is a cost decision too.</li>
+<li>A lot of the work is redundant: forward passes shared by units in the same layer, the same queries repeated across agents, similar units showing up again. That’s what a system can exploit.</li>
+<li>For now, the bottleneck is very architecture dependent.<ul>
+<li>Dense vs mixture-of-experts: experts only see the tokens routed to them, so harvesting is sparse and uneven.</li>
+<li>MLP neurons vs attention heads: heads are about pairs of positions, not single tokens.</li>
+<li>Multimodal: in vision-language models, for example, visual tokens could dominate the activations.</li>
+</ul>
+</li>
+<li>Quality saturates. Past some budget, spending more doesn’t buy much, and where it plateaus, the limit is the science, not the system.</li>
+</ol></section><section><h2>Plan of attack</h2><p><strong>First,</strong> at a high level, I think this isn’t an agent problem but a need-and-scale definition problem. So I want to define the workload first:</p>
+<ul>
+<li>a model</li>
+<li>a set of units</li>
+<li>a question type (parts, behaviors or change)</li>
+<li>an input space</li>
+<li>a modality</li>
+</ul>
+<p>Then we see if we can translate it into an agent problem, assuming agents are the only practical way to explore this space.</p>
+<p><strong>Second,</strong> I want to avoid defining the agent first. I’d rather define the metrics for the scalability problem before any optimization happens. The framework should capture the general workflow of agentic interp across different types of models and questions, give us the right abstractions, and show where the bottleneck in the pipeline is.</p><details><summary>The framework's abstractions (table)</summary><div class="d"><table>
+<thead>
+<tr>
+<th>Abstraction</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Operations</td>
+<td>harvest, search, run, attribute, train a dictionary, verify; each exposed to agents as a metered tool</td>
+</tr>
+<tr>
+<td>Stages</td>
+<td>plan, think, execute, pivot, derived from the agent’s trace so any harness can be scored unchanged</td>
+</tr>
+<tr>
+<td>Cost</td>
+<td>two sides: agent tokens and dollars; model-side forward tokens, GPU time and bytes read</td>
+</tr>
+<tr>
+<td>Quality</td>
+<td>predictive (held-out activations), interventional (constructed inputs), and ground truth where we plant it</td>
+</tr>
+<tr>
+<td>Tiers</td>
+<td>A: synthetic units with exact rules. B: behaviors planted in real models. C: real units, scored behaviorally</td>
+</tr>
+</tbody>
+</table></div></details><p><strong>Third,</strong> the framework should also capture where the interp field itself gets stuck, because that’s the true bottleneck of the whole field, and no system or framework can resolve it right away. So I want to separate two kinds of bottleneck:</p>
+<ul>
+<li><strong>System bottlenecks:</strong> cost or latency engineering can remove, like redundant forward passes, growing agent context or storage.</li>
+<li><strong>Science bottlenecks:</strong> where quality plateaus even with unlimited budget, because there’s no agreed unit, no reliable evaluation or no ground truth.</li>
+</ul>
+<p>The framework reports both, so we never spend effort optimizing something that’s really a science limit.</p>
+<p><strong>Only after that do we optimize,</strong> one measured change at a time. Same tasks, same agent, swap in one change and report how much cheaper it gets at the same quality:</p>
+<ul>
+<li>Execution backends the agent never sees: activation caching, one forward pass shared across units, batching across agents, version-aware recompute after weight edits.</li>
+<li>Tools the agent does see: a schema and query language over activations instead of many small calls, attribution and clustering tools, and cheap-first cascades from small to large agent models.</li>
+</ul>
+<p>My assumption so far is that both the bottleneck and the best optimizations will depend on the model architecture.</p></section><section><h2>What I have so far</h2><p>Everything profiled so far is an Explore task. Probe and Dynamics aren’t profiled yet. Here’s what each task looks like, then the Explore results.</p><figure><svg viewBox="0 0 760 500" role="img" aria-label="One full model costs about $2k to $400k to explain at the same quality" font-size="12">
+<text x="24" y="30" font-size="16" font-weight="600" class="ink">One full model costs ~$2k to ~$400k to explain at the same quality</text>
+<text x="24" y="52" class="quiet">Agent cost by number of units explained, scaled linearly from our 12 GPT-2 latents. All six setups scored 0.79–0.86. Log scales.</text>
+<text x="24" y="76" font-size="11.5" class="quiet">Agent cost ($)</text>
+<line x1="72" x2="480" y1="400.9" y2="400.9" class="grid"/><text x="64" y="404.9" text-anchor="end" font-size="11.5" class="quiet">$0.01</text>
+<line x1="72" x2="480" y1="330.7" y2="330.7" class="grid"/><text x="64" y="334.7" text-anchor="end" font-size="11.5" class="quiet">$1</text>
+<line x1="72" x2="480" y1="260.4" y2="260.4" class="grid"/><text x="64" y="264.4" text-anchor="end" font-size="11.5" class="quiet">$100</text>
+<line x1="72" x2="480" y1="190.2" y2="190.2" class="grid"/><text x="64" y="194.2" text-anchor="end" font-size="11.5" class="quiet">$10k</text>
+<line x1="72" x2="480" y1="120.0" y2="120.0" class="grid"/><text x="64" y="124.0" text-anchor="end" font-size="11.5" class="quiet">$1M</text>
+<line x1="72" x2="480" y1="436" y2="436" class="axis"/>
+<text x="72.0" y="454" text-anchor="middle" font-size="11.5" class="quiet">10</text>
+<text x="140.0" y="454" text-anchor="middle" font-size="11.5" class="quiet">100</text>
+<text x="208.0" y="454" text-anchor="middle" font-size="11.5" class="quiet">1k</text>
+<text x="276.0" y="454" text-anchor="middle" font-size="11.5" class="quiet">10k</text>
+<text x="344.0" y="454" text-anchor="middle" font-size="11.5" class="quiet">100k</text>
+<text x="412.0" y="454" text-anchor="middle" font-size="11.5" class="quiet">1M</text>
+<text x="480.0" y="454" text-anchor="middle" font-size="11.5" class="quiet">10M</text>
+<text x="276.0" y="478" text-anchor="middle" font-size="11.5" class="quiet">Units explained</text>
+<line x1="77.4" x2="77.4" y1="114" y2="436" class="ref" stroke-dasharray="3 4"/><text x="77.4" y="98" text-anchor="start" font-size="11.5" class="ink">Our PoC</text><text x="77.4" y="111" text-anchor="start" font-size="11.5" class="quiet">12 units</text>
+<line x1="237.7" x2="237.7" y1="114" y2="436" class="ref" stroke-dasharray="3 4"/><text x="237.7" y="98" text-anchor="middle" font-size="11.5" class="ink">Goodfire, in depth</text><text x="237.7" y="111" text-anchor="middle" font-size="11.5" class="quiet">2,734 units</text>
+<line x1="461.0" x2="461.0" y1="114" y2="436" class="ref" stroke-dasharray="3 4"/><text x="461.0" y="98" text-anchor="middle" font-size="11.5" class="ink">Goodfire, full model</text><text x="461.0" y="111" text-anchor="middle" font-size="11.5" class="quiet">5.26M units</text>
+<polygon points="72.0,414.9 461.0,214.0 461.0,133.7 72.0,334.6" class="band"/>
+<line x1="72.0" y1="414.9" x2="461.0" y2="214.0" class="accent" stroke-width="2.5"><title>One-shot Haiku: $0.0004 per unit, $2k for 5.26M units</title></line>
+<circle cx="461.0" cy="214.0" r="3.5" class="accentf"/>
+<line x1="465.0" y1="214.0" x2="471.0" y2="216.5" class="grid"/>
+<text x="473.0" y="220.5" font-weight="600" class="ink">One-shot Haiku  $2k</text>
+<line x1="72.0" y1="373.1" x2="461.0" y2="172.2" class="muted" stroke-width="1.5"><title>One-shot Sonnet: $0.0062 per unit, $33k for 5.26M units</title></line>
+<circle cx="461.0" cy="172.2" r="3.5" class="mutedf"/>
+<line x1="465.0" y1="172.2" x2="471.0" y2="184.5" class="grid"/>
+<text x="473.0" y="188.5" font-weight="400" class="quiet">One-shot Sonnet  $33k</text>
+<line x1="72.0" y1="361.3" x2="461.0" y2="160.4" class="muted" stroke-width="1.5"><title>One-shot Opus: $0.0134 per unit, $70k for 5.26M units</title></line>
+<circle cx="461.0" cy="160.4" r="3.5" class="mutedf"/>
+<line x1="465.0" y1="160.4" x2="471.0" y2="168.5" class="grid"/>
+<text x="473.0" y="172.5" font-weight="400" class="quiet">One-shot Opus  $70k</text>
+<line x1="72.0" y1="387.5" x2="461.0" y2="186.7" class="muted" stroke-width="1.5"><title>Agent Haiku: $0.0024 per unit, $13k for 5.26M units</title></line>
+<circle cx="461.0" cy="186.7" r="3.5" class="mutedf"/>
+<line x1="465.0" y1="186.7" x2="471.0" y2="200.5" class="grid"/>
+<text x="473.0" y="204.5" font-weight="400" class="quiet">Agent Haiku  $13k</text>
+<line x1="72.0" y1="353.4" x2="461.0" y2="152.5" class="muted" stroke-width="1.5"><title>Agent Sonnet: $0.0225 per unit, $118k for 5.26M units</title></line>
+<circle cx="461.0" cy="152.5" r="3.5" class="mutedf"/>
+<line x1="465.0" y1="152.5" x2="471.0" y2="152.5" class="grid"/>
+<text x="473.0" y="156.5" font-weight="400" class="quiet">Agent Sonnet  $118k</text>
+<line x1="72.0" y1="334.6" x2="461.0" y2="133.7" class="accent" stroke-width="2.5"><title>Agent Opus: $0.0773 per unit, $407k for 5.26M units</title></line>
+<circle cx="461.0" cy="133.7" r="3.5" class="accentf"/>
+<line x1="465.0" y1="133.7" x2="471.0" y2="133.7" class="grid"/>
+<text x="473.0" y="137.7" font-weight="600" class="ink">Agent Opus  $407k</text>
+</svg><figcaption>Per-unit cost measured in our PoC (12 GPT-2 SAE latents), scaled linearly. Goodfire sizes from <a target="_blank" rel="noopener" href="https://www.goodfire.com/research/neurons-as-an-interpretable-basis">Neurons as an Interpretable Basis</a>.</figcaption></figure><p>What this supports:</p>
+<ol>
+<li><strong>Accuracy alone hides cost.</strong> All six Claude setups land in 0.79–0.86, while cost per latent spans about 190×, from $0.0004 (one-shot Haiku) to $0.077 (agent Opus). Agent Haiku matches agent Opus at 1/32 of the cost. An accuracy-only leaderboard would call them equal.</li>
+<li><strong>Measuring is the hard part.</strong> The first run had two bugs that flipped the conclusion: a normalization meant for dense neurons made almost any nonzero activation count as firing, and Claude Code’s streamed usage under-counted output tokens, putting cost off by 1.5–1.9×. Scoring and cost accounting have to be built into the framework, not bolted on. After the fixes the scorer behaves: a shuffled label lands far below the real one (paired −0.32, 95% CI [−0.46, −0.19]).</li>
+</ol>
+<p>Where it falls short:</p>
+<ul>
+<li><strong>Nothing yet on the systems side.</strong> On GPT-2 the model being studied costs nothing: 95% of wall time is LLM calls, and tools take about 0.1 s. Model-side cost only shows up with bigger models and expensive operations (attribution, training dictionaries).</li>
+<li><strong>Only Explore, only easy units.</strong> 12 latents, one seed, GPT-2 small. Token-level latents saturate (0.90–0.96 for agents); the 7 context-dependent ones are where everyone drops (0.77–0.81), and they’re too few to say much.</li>
+<li><strong>The judge may be biased.</strong> It’s Claude scoring Claude-written explanations against OpenAI-written labels, and Claude’s explanations are 4–10× longer (about 230–570 vs 55 characters). We need a non-Claude judge and length-matched runs.</li>
+</ul><details><summary>Task specifications: Explore, Probe, Dynamics (table)</summary><div class="d"><table>
+<thead>
+<tr>
+<th></th>
+<th>Explore</th>
+<th>Probe</th>
+<th>Dynamics</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Question</td>
+<td>What does this unit compute?</td>
+<td>Which units produce this behavior?</td>
+<td>What changed between two versions?</td>
+</tr>
+<tr>
+<td>What the agent gets</td>
+<td>One unit (so far an SAE latent) and tools over a harvested corpus</td>
+<td>A behavior: prompts and the model’s output, e.g. a hidden behavior or a wrong answer</td>
+<td>Two checkpoints (base and fine-tuned) and a behavior or set of units</td>
+</tr>
+<tr>
+<td>What it returns</td>
+<td>A plain-language explanation of when the unit fires</td>
+<td>The responsible units or circuit, with their roles</td>
+<td>The units and behaviors that changed, with explanations</td>
+</tr>
+<tr>
+<td>Tools it needs</td>
+<td>stats, exemplars by activation band, corpus search, run on new text</td>
+<td>the Explore tools plus attribute, ablate and patch</td>
+<td>run on both versions, diff, attribute</td>
+</tr>
+<tr>
+<td>How it’s scored</td>
+<td>Blind judge: generation test plus held-out classification, with controls</td>
+<td>Planted behaviors with known ground truth; effect of ablating the units it names</td>
+<td>A fine-tune that adds a known change</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>GPT-2 small proof of concept done (12 latents)</td>
+<td>Not started</td>
+<td>Not started</td>
+</tr>
+</tbody>
+</table></div></details><details><summary>Explore: how the PoC was run</summary><div class="d"><ul>
+<li><strong>Model and units:</strong> GPT-2 small (124M parameters, 12 layers), with 12 SAE latents as the units we explain.<ul>
+<li>An SAE (sparse autoencoder) is trained on the model’s activations at one point, here the residual stream after a layer. It rewrites each 768-dimensional activation as a sparse mix of 24,576 learned directions. Each direction is a latent, and its activation is how strongly that direction is present on a token. Latents tend to be more monosemantic than raw neurons, so they’re the usual unit to explain.</li>
+<li>We use Joseph Bloom’s public residual-stream SAEs for GPT-2 small, one per layer. They’re the same latents Neuronpedia shows, so we can compare against Neuronpedia’s public labels.</li>
+<li>3 latents each from layers 2, 5, 8 and 11, so the sample spans early to late layers.</li>
+<li>5 are token-level detectors: they fire on one specific token whatever the context, such as “ logical”, “ Corps” or “ commissioned”. Naming the token mostly explains them.</li>
+<li>7 depend on context: “ that” only after a reporting verb (“noted that”), a two-letter state code only after a city (“Reno, NV”), tokens inside text about surgery. These are harder, and they’re where exploration should pay.</li>
+<li>The split into token-level and context-dependent was made after looking at the latents. The next run picks latents by a token-concentration score up front.</li>
+</ul>
+</li>
+<li><strong>Corpus:</strong> activations over 60k OpenWebText chunks. A latent “fires” at 30% or more of its 10th-largest corpus activation.</li>
+<li><strong>Task per unit:</strong> given only the unit and the tools, write an explanation of when it fires.</li>
+<li><strong>Sources compared (10):</strong> the public Neuronpedia labels (gpt-4o-mini and gpt-3.5-turbo), a shuffled label as a control, a no-LLM token list, Claude Haiku, Sonnet and Opus 5.5 writing one-shot from top examples, and the same three models as agents (Claude Code with our tools, up to 40 tool calls).</li>
+<li><strong>Scoring is blind:</strong> a judge (Claude Sonnet 5.5) sees only the explanation text. It writes sentences that should fire, near-misses that shouldn’t and unrelated sentences, and we run them all through the model. It also classifies 20 held-out examples, including hard negatives.</li>
+<li><strong>Cost logged per call:</strong> input, output and cached tokens at list price, reconciled to the harness’s own usage report; forward tokens through GPT-2; wall time split into LLM calls, tools and harness overhead. The judge’s cost is kept separate from the agent’s.</li>
+</ul></div></details><details><summary>Explore: full results table</summary><div class="d"><table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Blind score</th>
+<th>Agent $ per latent</th>
+<th>Wall time (s)</th>
+<th>$ at Goodfire’s depth (2,734 units)</th>
+<th>$ for a full model (5.26M units)</th>
+<th>Days for a full model, 100 in parallel</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Public label (gpt-4o-mini)</td>
+<td>0.66</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Shuffled label (control)</td>
+<td>0.34</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Token list, no LLM</td>
+<td>0.71</td>
+<td>0</td>
+<td>0.1</td>
+<td>0</td>
+<td>0</td>
+<td>&lt;0.1</td>
+</tr>
+<tr>
+<td>One-shot Haiku</td>
+<td>0.79</td>
+<td>0.0004</td>
+<td>6.8</td>
+<td>1</td>
+<td>2,100</td>
+<td>4</td>
+</tr>
+<tr>
+<td>One-shot Sonnet</td>
+<td>0.81</td>
+<td>0.0062</td>
+<td>18.2</td>
+<td>17</td>
+<td>32,600</td>
+<td>11</td>
+</tr>
+<tr>
+<td>One-shot Opus</td>
+<td>0.81</td>
+<td>0.0134</td>
+<td>6.8</td>
+<td>37</td>
+<td>70,500</td>
+<td>4</td>
+</tr>
+<tr>
+<td>Agent Haiku</td>
+<td>0.85</td>
+<td>0.0024</td>
+<td>18.8</td>
+<td>7</td>
+<td>12,600</td>
+<td>11</td>
+</tr>
+<tr>
+<td>Agent Sonnet</td>
+<td>0.86</td>
+<td>0.0225</td>
+<td>14.6</td>
+<td>62</td>
+<td>118,000</td>
+<td>9</td>
+</tr>
+<tr>
+<td>Agent Opus</td>
+<td>0.84</td>
+<td>0.0773</td>
+<td>32.0</td>
+<td>211</td>
+<td>407,000</td>
+<td>19</td>
+</tr>
+</tbody>
+</table>
+<p>The last three columns scale our measured per-unit cost and time linearly to the size of Goodfire’s study: 2,734 neurons studied in depth, and 5.26M neurons in the full model (<a target="_blank" rel="noopener" href="https://www.goodfire.com/research/neurons-as-an-interpretable-basis">Neurons as an Interpretable Basis</a>). They’re a floor. GPT-2 latents are easy and our episodes are short, while Goodfire’s in-depth pipeline adds tens of thousands of extra examples, attribution and clustering per neuron. Even so, the same quality band costs from about $2k to $400k for one model, and the gap stays 190× at every scale.</p></div></details><details><summary>Probe and Dynamics: what comes next</summary><div class="d"><ul>
+<li><strong>Probe</strong> needs the attribute tool, which isn’t built yet. The first tasks should use planted ground truth: small fine-tuned model organisms with a known hidden behavior, in the style of AuditBench. Known circuits from the literature (such as indirect object identification in GPT-2 small) are cheaper, but agents may have memorized them, which is exactly the pitfall Haklay et al. warn about.</li>
+<li><strong>Dynamics</strong> can start with the same planted fine-tunes: give the agent the base and fine-tuned checkpoints and ask what changed. The ground truth is the change we planted, and the cost of re-explaining after each version is the recurring cost I care most about.</li>
+</ul></div></details></section><section><h2>Plan and milestones</h2><p>I see three phases through August 2027. Each phase only starts once the one before passes a gate we can measure.</p><figure><svg viewBox="0 0 760 280" role="img" aria-label="Three phases, each opened by a measurable gate" font-size="13">
+<text x="24" y="32" font-size="15" font-weight="600" class="ink">Three phases, each opened by a measurable gate</text>
+<rect x="24" y="56" width="216" height="128" rx="8" class="phase-main"/>
+<text x="36" y="82" font-weight="600" class="ink">1. Real agents</text><text x="36" y="102" font-size="11.5" class="quiet">Jan 2027</text>
+<text x="36" y="130" font-size="11.5" class="ink">Claude agents on Qwen3 units</text>
+<text x="36" y="148" font-size="11.5" class="ink">Scorer checked vs ground truth</text>
+<text x="36" y="166" font-size="11.5" class="ink">Tier B: planted behaviors</text>
+<rect x="260" y="56" width="216" height="128" rx="8" class="phase"/>
+<text x="272" y="82" font-weight="600" class="ink">2. Scale</text><text x="272" y="102" font-size="11.5" class="quiet">Feb to Mar 2027</text>
+<text x="272" y="130" font-size="11.5" class="ink">Sweep 0.6B to 8B, check 32B</text>
+<text x="272" y="148" font-size="11.5" class="ink">Attribution tool, one MoE</text>
+<text x="272" y="166" font-size="11.5" class="ink">Workshop paper</text>
+<rect x="496" y="56" width="216" height="128" rx="8" class="phase"/>
+<text x="508" y="82" font-weight="600" class="ink">3. System</text><text x="508" y="102" font-size="11.5" class="quiet">Apr to Aug 2027</text>
+<text x="508" y="130" font-size="11.5" class="ink">Cache, query tool, versions</text>
+<text x="508" y="148" font-size="11.5" class="ink">One vision-language model</text>
+<text x="508" y="166" font-size="11.5" class="ink">Full paper</text>
+<line x1="250.0" y1="184" x2="250.0" y2="202" class="axis" stroke-dasharray="3 3"/><polygon points="240.0,212 250.0,202 260.0,212 250.0,222" class="gate"/><text x="250.0" y="242" text-anchor="middle" font-size="11.5" class="ink">Agents beat one-shot</text><text x="250.0" y="258" text-anchor="middle" font-size="11.5" class="quiet">at a measured cost</text>
+<line x1="486.0" y1="184" x2="486.0" y2="202" class="axis" stroke-dasharray="3 3"/><polygon points="476.0,212 486.0,202 496.0,212 486.0,222" class="gate"/><text x="486.0" y="242" text-anchor="middle" font-size="11.5" class="ink">Cost curves fit</text><text x="486.0" y="258" text-anchor="middle" font-size="11.5" class="quiet">and extrapolate to 32B</text>
+</svg></figure><p>Phase 1 tells us whether LLM agents are worth their cost on real neurons. Phase 2 checks whether cost per unit scales predictably, which is what lets small runs stand in for big models. Phase 3 is the systems contribution, measured on the framework from the first two.</p></section></main></body></html>
