@@ -379,7 +379,7 @@ svg .phase{fill:none;stroke:var(--quiet);stroke-width:1.25}svg .phase-main{fill:
 </tr>
 <tr>
 <td>Status</td>
-<td>GPT-2 small proof of concept done (12 latents)</td>
+<td>Proof of concept done: 60 GPT-2 small latents over two runs, plus 24 Qwen3-0.6B neurons</td>
 <td>Not started</td>
 <td>Not started</td>
 </tr>
@@ -393,7 +393,7 @@ svg .phase{fill:none;stroke:var(--quiet);stroke-width:1.25}svg .phase-main{fill:
 <li>3 latents each from layers 2, 5, 8 and 11, so the sample spans early to late layers.</li>
 <li>5 are token-level detectors: they fire on one specific token whatever the context, such as “ logical”, “ Corps” or “ commissioned”. Naming the token mostly explains them.</li>
 <li>7 depend on context: “ that” only after a reporting verb (“noted that”), a two-letter state code only after a city (“Reno, NV”), tokens inside text about surgery. These are harder, and they’re where exploration should pay.</li>
-<li>The split into token-level and context-dependent was made after looking at the latents. The next run picks latents by a token-concentration score up front.</li>
+<li>That split was made after looking at the latents. Run 3 picks latents up front by token concentration instead (below).</li>
 </ul>
 </li>
 <li><strong>Corpus:</strong> activations over 60k OpenWebText chunks. A latent “fires” at 30% or more of its 10th-largest corpus activation.</li>
@@ -401,6 +401,14 @@ svg .phase{fill:none;stroke:var(--quiet);stroke-width:1.25}svg .phase-main{fill:
 <li><strong>Sources compared (10):</strong> the public Neuronpedia labels (gpt-4o-mini and gpt-3.5-turbo), a shuffled label as a control, a no-LLM token list, Claude Haiku, Sonnet and Opus 5.5 writing one-shot from top examples, and the same three models as agents (Claude Code with our tools, up to 40 tool calls).</li>
 <li><strong>Scoring is blind:</strong> a judge (Claude Sonnet 5.5) sees only the explanation text. It writes sentences that should fire, near-misses that shouldn’t and unrelated sentences, and we run them all through the model. It also classifies 20 held-out examples, including hard negatives.</li>
 <li><strong>Cost logged per call:</strong> input, output and cached tokens at list price, reconciled to the harness’s own usage report; forward tokens through GPT-2; wall time split into LLM calls, tools and harness overhead. The judge’s cost is kept separate from the agent’s.</li>
+</ul>
+<p><strong>Run 3</strong> kept the same setup and added:</p>
+<ul>
+<li><strong>48 fresh GPT-2 latents, chosen before anyone looked at them.</strong> 24 token-level (the top 3 token strings cover at least 80% of the top-200 activations) and 24 context-dependent (40% or less), 6 of each per layer.</li>
+<li><strong>24 MLP neurons from Qwen3-0.6B.</strong> They have no public labels, so the control is another neuron’s label.</li>
+<li><strong>A second judge from another model family:</strong> Qwen3-8B, run locally. Every label was also cut to 60 characters to control for length.</li>
+<li><strong>A tool-budget sweep</strong> (3, 10 and 40 calls) for agent Haiku and Sonnet, and <strong>a cascade:</strong> one-shot Haiku tests its own explanation with <code>run</code> and hands the latent to agent Sonnet when the test fails.</li>
+<li>Total spend: $18.84.</li>
 </ul>
 
 <figure class="replay" id="replay">
@@ -480,8 +488,8 @@ if(matchMedia("(prefers-reduced-motion: reduce)").matches||!("IntersectionObserv
 else{frame(0);const io=new IntersectionObserver(es=>{if(es[0].isIntersecting){io.disconnect();play();}},{threshold:0.4});io.observe($("replay"));}
 })();
 </script>
-<h3>Explore: results</h3>
-<details><summary>Table: Explore results, measured and scaled to Goodfire's size</summary><div class="d"><table>
+<h3>Explore: run 2 results</h3>
+<details><summary>Table: run 2 results (12 latents), measured and scaled to Goodfire's size</summary><div class="d"><table>
 <thead>
 <tr>
 <th>Source</th>
@@ -625,16 +633,130 @@ else{frame(0);const io=new IntersectionObserver(es=>{if(es[0].isIntersecting){io
 <line x1="465.0" y1="133.7" x2="471.0" y2="133.7" class="grid"/>
 <text x="473.0" y="137.7" font-weight="600" class="ink">Agent Opus  $407k</text>
 </svg><figcaption>Per-unit cost measured in our PoC (12 GPT-2 SAE latents), scaled linearly. Goodfire sizes from <a target="_blank" rel="noopener" href="https://www.goodfire.com/research/neurons-as-an-interpretable-basis">Neurons as an Interpretable Basis</a>.</figcaption></figure>
+<h3>Explore: run 3 results</h3>
+<p>Cost and time per operation, per latent (48 fresh latents):</p>
+<details><summary>Table: run 3 cost and time per operation</summary><div class="d"><table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Model</th>
+<th>$ per latent</th>
+<th>Wall time (s)</th>
+<th>LLM calls</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Explain, one-shot</td>
+<td>Haiku</td>
+<td>0.0005</td>
+<td>7.9</td>
+<td>1</td>
+</tr>
+<tr>
+<td>Explain, one-shot</td>
+<td>Sonnet</td>
+<td>0.0063</td>
+<td>5.8</td>
+<td>1</td>
+</tr>
+<tr>
+<td>Explain, agent (10 tools)</td>
+<td>Haiku</td>
+<td>0.0026</td>
+<td>21.1</td>
+<td>6.0</td>
+</tr>
+<tr>
+<td>Explain, agent (10 tools)</td>
+<td>Sonnet</td>
+<td>0.0232</td>
+<td>13.8</td>
+<td>3.4</td>
+</tr>
+<tr>
+<td>Explain, cascade</td>
+<td>Haiku, then agent Sonnet on 38%</td>
+<td>0.0098</td>
+<td>–</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Verify (blind judge)</td>
+<td>Claude Sonnet</td>
+<td>0.0146</td>
+<td>12.7</td>
+<td>2</td>
+</tr>
+<tr>
+<td>Verify (blind judge)</td>
+<td>Qwen3-8B, local</td>
+<td>0 (no API)</td>
+<td>21.8</td>
+<td>2</td>
+</tr>
+</tbody>
+</table></div></details>
+<p>Blind score on the same 48 latents under each judge (token-level / context-dependent):</p>
+<details><summary>Table: run 3 blind scores under each judge</summary><div class="d"><table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Claude judge</th>
+<th>Qwen3-8B judge</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Public label (gpt-4o-mini)</td>
+<td>0.65 / 0.53</td>
+<td>0.48 / 0.37</td>
+</tr>
+<tr>
+<td>Shuffled label (control)</td>
+<td>0.35 / 0.26</td>
+<td>0.29 / 0.23</td>
+</tr>
+<tr>
+<td>One-shot Haiku</td>
+<td>0.80 / 0.74</td>
+<td>0.41 / 0.35</td>
+</tr>
+<tr>
+<td>One-shot Sonnet</td>
+<td>0.77 / 0.74</td>
+<td>0.49 / 0.41</td>
+</tr>
+<tr>
+<td>Agent Haiku (10 tools)</td>
+<td>0.80 / 0.74</td>
+<td>0.58 / 0.50</td>
+</tr>
+<tr>
+<td>Agent Sonnet (10 tools)</td>
+<td>0.83 / 0.74</td>
+<td>0.57 / 0.43</td>
+</tr>
+<tr>
+<td>Cascade</td>
+<td>0.85 / 0.76</td>
+<td>0.48 / 0.40</td>
+</tr>
+</tbody>
+</table></div></details>
 <p>What this supports:</p>
 <ol>
-<li><strong>Accuracy alone hides cost.</strong> All six Claude setups land in 0.79–0.86, while cost per latent spans about 190×, from $0.0004 (one-shot Haiku) to $0.077 (agent Opus). Agent Haiku matches agent Opus at 1/32 of the cost. An accuracy-only leaderboard would call them equal.</li>
-<li><strong>Measuring is the hard part.</strong> The first run had two bugs that flipped the conclusion: a normalization meant for dense neurons made almost any nonzero activation count as firing, and Claude Code’s streamed usage under-counted output tokens, putting cost off by 1.5–1.9×. Scoring and cost accounting have to be built into the framework, not bolted on. After the fixes the scorer behaves: a shuffled label lands far below the real one (paired −0.32, 95% CI [−0.46, −0.19]).</li>
+<li><strong>Accuracy alone hides cost.</strong> It holds on 48 fresh latents: under the Claude judge, one-shot and agent Haiku and Sonnet all score within 0.06 of each other, while cost per latent spans about 50×.</li>
+<li><strong>Measuring is the hard part, and the quality axis is the hardest part of it.</strong> Run 2 had two bugs that flipped the conclusion (a normalization meant for dense neurons, and under-counted output tokens). Run 3 shows the scorer itself can decide the result. Under the Claude judge every Claude source beats the public labels by 0.12–0.24. Under Qwen3-8B the gap shrinks to between −0.07 and +0.14, and only agent Haiku’s gain holds up. The two judges agree on which units are hard (ρ 0.80–0.89) but not on which sources are better (ρ 0.48–0.64, against 0.90 between two Claude seeds). The shuffled control lands far below the real labels under every judge, so the scorer measures something real. Which source wins depends on who scores.</li>
+<li><strong>Verifying costs more than explaining.</strong> Scoring one explanation with the Claude judge costs $0.0146 and 13 s: about 6× writing it with agent Haiku, and 29× with one-shot Haiku. In the budget sweep, judging cost $7.01 against $4.05 for every run it scored. Verify has to be costed and optimized like any other operation.</li>
+<li><strong>Most of the prompt cache is written and never read.</strong> Cache writes are 60–73% of judge spend and 37–49% of agent spend, while cache reads are 0% and 4–12%. Every unit pays to cache a prompt prefix that no later call reuses. Sharing it across thousands of units is a first concrete systems target.</li>
+<li><strong>Choosing the plan moves cost more than the budget does.</strong> The cascade costs 58% less than agent Sonnet ($0.0098 vs $0.0232 per latent), with no loss under the Claude judge and −0.06 [−0.12, −0.01] under Qwen. Deciding which model and harness each unit gets is an optimization problem in its own right.</li>
 </ol>
 <p>Where it falls short:</p>
 <ul>
-<li><strong>Nothing yet on the systems side.</strong> On GPT-2 the model being studied costs nothing: 95% of wall time is LLM calls, and tools take about 0.1 s. Model-side cost only shows up with bigger models and expensive operations (attribution, training dictionaries).</li>
-<li><strong>Only Explore, only easy units.</strong> 12 latents, one seed, GPT-2 small. Token-level latents saturate (0.90–0.96 for agents); the 7 context-dependent ones are where everyone drops (0.77–0.81), and they’re too few to say much.</li>
-<li><strong>The judge may be biased.</strong> It’s Claude scoring Claude-written explanations against OpenAI-written labels, and Claude’s explanations are 4–10× longer (about 230–570 vs 55 characters). We need a non-Claude judge and length-matched runs.</li>
+<li><strong>The agent loop isn’t exercised yet.</strong> More tool budget buys nothing on either unit type, under either judge. Agent Sonnet makes 2–3 tool calls whether it’s allowed 3, 10 or 40. Explaining one latent doesn’t need an agent, so the stage-level analysis (plan, pivot, thinking loops) needs Probe and Dynamics tasks.</li>
+<li><strong>Still no model-side cost.</strong> GPT-2 small and Qwen3-0.6B cost almost nothing to run. The forward-pass side only matters with bigger models and attribution or dictionary training.</li>
+<li><strong>The quality axis isn’t settled.</strong> The second judge is a different family but also a weaker model, so this run can’t separate same-family bias from judge weakness, and many of its near-misses contradict the explanation they came from. Next: a stronger non-Claude judge, plus Delphi’s detection and fuzzing scorers.</li>
 </ul>
 <h3>Probe and Dynamics: what comes next</h3>
 <ul>
