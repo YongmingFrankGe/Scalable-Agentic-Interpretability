@@ -1,8 +1,36 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Scaling agentic interpretability</title><style>
-:root{--ink:#1f2328;--quiet:#5c636e;--line:#d8dee4;--accent:#2563eb;--bg:#fff;--soft:#f6f8fa}
-@media (prefers-color-scheme:dark){:root{--ink:#e6edf3;--quiet:#9da7b3;--line:#30363d;--bg:#0d1117;--soft:#161b22;--accent:#58a6ff}}
+.replay{border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:24px 0;background:var(--bg)}
+.rp-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
+.rp-title,.rp-title2{font-weight:600;margin:0}.rp-title2{margin-top:6px}.rp-sub{color:var(--quiet);font-size:13.5px;margin:2px 0 10px}
+.rp-btn{font:inherit;font-size:13px;padding:5px 12px;border:1px solid var(--line);border-radius:6px;background:var(--soft);color:var(--ink);cursor:pointer;white-space:nowrap}
+.rp-btn:hover{border-color:var(--quiet)}
+.replay svg{width:100%;height:auto;display:block;overflow:visible}
+.rp-llm{fill:var(--s1)}.rp-tool{fill:var(--s2)}.rp-mark{stroke:var(--ink);stroke-width:1.5;stroke-dasharray:3 3}
+.rp-playhead{stroke:var(--ink);stroke-width:1.5}.rp-axisline{stroke:var(--line);stroke-width:1}
+.rp-tick{fill:var(--quiet);font-size:11px}.rp-rowl{fill:var(--quiet);font-size:12px}.rp-cnt{fill:var(--ink);font-size:12px;font-weight:600}
+.rp-legend{display:flex;gap:18px;flex-wrap:wrap;font-size:12.5px;color:var(--quiet);margin:4px 0 10px}
+.sw{flex-shrink:0;display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.sw.llm{background:var(--s1)}.sw.tool{background:var(--s2)}.sw.mark{background:none;border:1.5px dashed var(--ink);width:8px;height:8px}
+.rp-meters{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:6px 0 10px}
+.rp-meters>div,.rp-score{display:flex;flex-direction:column}
+.mv{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}.ml{font-size:11.5px;color:var(--quiet)}
+.rp-log{list-style:none;padding:0;margin:0;font-size:13px;min-height:262px}
+.rp-log li{display:flex;gap:6px;align-items:baseline;padding:3px 0;border-top:1px solid var(--line);transition:opacity .3s}
+.rp-log li.hidden{opacity:0}.rp-log li.run{opacity:.55}.rp-log .lt{color:var(--quiet);min-width:46px;font-variant-numeric:tabular-nums}
+.rp-take,.rp-judge{opacity:0;transition:opacity .6s}.rp-take.show,.rp-judge.show{opacity:1}
+.rp-take{font-size:14px;background:var(--soft);border-radius:8px;padding:8px 12px;margin:10px 0}
+.rp-ex{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
+.rp-exh{display:flex;justify-content:space-between;gap:14px}.rp-exn{font-size:13px;font-weight:600;margin:0}.rp-exd{font-size:13px;margin:2px 0 4px;color:var(--ink)}
+.rp-score{align-items:flex-end;min-width:72px}
+.rp-zone{fill:var(--s1);fill-opacity:.07}.rp-thr{stroke:var(--quiet);stroke-dasharray:3 3}
+.rp-dot{fill:var(--s1);stroke:var(--bg);stroke-width:2;fill-opacity:.85;transition:transform 1.1s cubic-bezier(.2,.7,.2,1)}
+@media (max-width:640px){.rp-meters{grid-template-columns:repeat(3,1fr)}.rp-log{font-size:12px}}
+@media (prefers-reduced-motion:reduce){.rp-dot,.rp-take,.rp-judge,.rp-log li{transition:none}}
+
+:root{--s1:#257de0;--s2:#f47230;--ink:#1f2328;--quiet:#5c636e;--line:#d8dee4;--accent:#2563eb;--bg:#fff;--soft:#f6f8fa}
+@media (prefers-color-scheme:dark){:root{--s1:#338ced;--s2:#e76624;--ink:#e6edf3;--quiet:#9da7b3;--line:#30363d;--bg:#0d1117;--soft:#161b22;--accent:#58a6ff}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
 main{max-width:780px;margin:0 auto;padding:40px 20px 80px}
 h1{font-size:30px;margin:0 0 4px}h2{font-size:22px;margin:44px 0 12px;padding-top:12px;border-top:1px solid var(--line)}h3{font-size:17px;margin:26px 0 8px}
@@ -367,6 +395,84 @@ svg .phase{fill:none;stroke:var(--quiet);stroke-width:1.25}svg .phase-main{fill:
 <li><strong>Scoring is blind:</strong> a judge (Claude Sonnet 5.5) sees only the explanation text. It writes sentences that should fire, near-misses that shouldn’t and unrelated sentences, and we run them all through the model. It also classifies 20 held-out examples, including hard negatives.</li>
 <li><strong>Cost logged per call:</strong> input, output and cached tokens at list price, reconciled to the harness’s own usage report; forward tokens through GPT-2; wall time split into LLM calls, tools and harness overhead. The judge’s cost is kept separate from the agent’s.</li>
 </ul>
+
+<figure class="replay" id="replay">
+<div class="rp-head"><div><p class="rp-title">One agent episode, replayed</p>
+<p class="rp-sub">Claude Opus 5.5 explaining SAE latent 14248 at GPT-2 layer 8. Every step, token and cost below is from the logged trace; replayed at 3× speed.</p></div>
+<button type="button" class="rp-btn" id="rp-play">Replay</button></div>
+<svg class="rp-track" id="rp-track" viewBox="0 0 740 64" role="img" aria-label="Timeline of the episode: five model calls and four tool calls over 31 seconds">
+<g id="rp-blocks"></g><g id="rp-axis"></g><line id="rp-head" y1="2" y2="44" class="rp-playhead"/></svg>
+<div class="rp-legend"><span><i class="sw llm"></i>Model call (agent tokens)</span><span><i class="sw tool"></i>Tool call (activations, GPT-2 forward pass)</span></div>
+<div class="rp-meters">
+<div><span class="mv" id="m-t">0.0 s</span><span class="ml">wall time</span></div>
+<div><span class="mv" id="m-usd">$0.0000</span><span class="ml">agent cost</span></div>
+<div><span class="mv" id="m-tok">0 / 0</span><span class="ml">tokens in / out</span></div>
+<div><span class="mv" id="m-fwd">0</span><span class="ml">tokens through GPT-2</span></div>
+<div><span class="mv" id="m-gpu">0.00</span><span class="ml">GPU-seconds</span></div></div>
+<ol class="rp-log" id="rp-log"></ol>
+<p class="rp-take" id="rp-take"></p>
+<div class="rp-judge" id="rp-judge">
+<p class="rp-title2">Then the blind test</p>
+<p class="rp-sub">A judge sees only the explanation text. It writes 5 sentences that should fire and 5 near-misses that shouldn't, and we run them through GPT-2. Each dot is one sentence's peak activation; hover for the sentence.</p>
+<div id="rp-expl"></div></div>
+</figure>
+<script>
+(function(){
+const D={"events": [{"kind": "llm", "s": 0.0, "e": 5.694787979125977, "usd": 0.015410400000000001, "tin": 3842, "tout": 71, "fwd": 0, "gpu": 0, "text": "<b>Model call</b> \u00b7 plans, then asks for top-activating examples \u00b7 3.8k tokens in (1.1k cached), 71 out \u00b7 $0.0154 \u00b7 5.7 s"}, {"kind": "tool", "s": 5.85953688621521, "e": 5.910549879074097, "usd": 0, "tin": 0, "tout": 0, "fwd": 0, "gpu": 0.0, "text": "<b>Tool: exemplars</b> \u00b7 reads top-activating examples from the activation store \u00b7 1.9 KB \u00b7 51 ms"}, {"kind": "tool", "s": 8.980662822723389, "e": 8.98661994934082, "usd": 0, "tin": 0, "tout": 0, "fwd": 0, "gpu": 0.0, "text": "<b>Tool: exemplars</b> \u00b7 reads top-activating examples from the activation store \u00b7 1.4 KB \u00b7 6 ms"}, {"kind": "llm", "s": 5.910549879074097, "e": 9.331804037094116, "usd": 0.007096000000000001, "tin": 4690, "tout": 104, "fwd": 0, "gpu": 0, "text": "<b>Model call</b> \u00b7 reads what came back, then asks for a test run \u00b7 4.7k tokens in (3.8k cached), 104 out \u00b7 $0.0071 \u00b7 3.4 s"}, {"kind": "tool", "s": 9.485286235809326, "e": 9.515377044677734, "usd": 0, "tin": 0, "tout": 0, "fwd": 45, "gpu": 0.020027998956800002, "text": "<b>Tool: run</b> \u00b7 runs its own test text through GPT-2 \u00b7 45 tokens \u00b7 0.02 GPU-s"}, {"kind": "llm", "s": 9.515377044677734, "e": 13.028854846954346, "usd": 0.0068606, "tin": 5837, "tout": 9, "fwd": 0, "gpu": 0, "text": "<b>Model call</b> \u00b7 reads what came back, then asks for a test run \u00b7 5.8k tokens in (4.7k cached), 9 out \u00b7 $0.0069 \u00b7 3.5 s"}, {"kind": "tool", "s": 13.193773031234741, "e": 13.217276096343994, "usd": 0, "tin": 0, "tout": 0, "fwd": 43, "gpu": 0.02002675455872, "text": "<b>Tool: run</b> \u00b7 runs its own test text through GPT-2 \u00b7 43 tokens \u00b7 0.02 GPU-s"}, {"kind": "llm", "s": 13.217276096343994, "e": 22.656080961227417, "usd": 0.0039299999999999995, "tin": 6352, "tout": 9, "fwd": 0, "gpu": 0, "text": "<b>Model call</b> \u00b7 reads the result, then submits a hypothesis \u00b7 6.4k tokens in (5.8k cached), 9 out \u00b7 $0.0039 \u00b7 9.4 s"}, {"kind": "mark", "s": 22.81814217567444, "e": 22.81814217567444, "usd": 0, "tin": 0, "tout": 0, "fwd": 0, "gpu": 0, "text": "<b>Submits its hypothesis</b> \u00b7 then writes it up"}, {"kind": "llm", "s": 22.81814217567444, "e": 31.37500309944153, "usd": 0.045588000000000004, "tin": 7362, "tout": 1963, "fwd": 0, "gpu": 0, "text": "<b>Model call</b> \u00b7 writes the final explanation and 5 fire / 5 non-fire examples \u00b7 7.4k tokens in (6.3k cached), 2.0k out \u00b7 $0.0456 \u00b7 8.6 s"}], "total": 31.37500309944153, "expl": [{"name": "Public label (Neuronpedia, gpt-4o-mini)", "desc": "references to political party affiliations and diversity", "full": "references to political party affiliations and diversity", "fire": [["The Democratic caucus is more racially diverse than ever, while Republicans remain overwhelmingly white.", 0.093], ["Poll shows Black and Latino voters lean Democratic, but Republican outreach to minority communities is growing.", 0.367], ["The new Congress includes record numbers of women and people of color, mostly Democrats, though several Republicans broke barriers too.", 0.303], ["Independents and Republicans criticized the party's diversity initiatives at the convention.", 0.257], ["Her campaign highlighted the Democratic Party's commitment to inclusion and a diverse slate of candidates.", 0.046]], "near": [["The Democratic caucus meets on Tuesday to vote on the budget schedule.", 0.0], ["The zoo's new exhibit showcases a diverse range of tropical bird species.", 0.0], ["Poll shows voters are concerned about inflation and gas prices.", 0.0], ["The company's diversity training covers workplace communication and hiring practices.", 0.0], ["The Republican senator spoke at length about highway funding in his district.", 0.0]], "score": 0.48571428571428577, "f1": 0.5714285714285715}, {"name": "Agent (Claude Opus 5.5)", "desc": "Fires on list connectors (\",\", \" and\", \" or\", \" nor\") that follow a social-identity group term (religions, political parties, nationalities) in an enumeration of such groups. Lists of other things (fruit, cities, jobs, companies) stay weak.", "full": "Fires on list connectors (\",\", \" and\", \" or\", \" nor\", sometimes \" of\") that follow a social-identity group term \u2014 religions (Muslim, Christian, Hindu, Jews), political parties (Republican, Liberals, Greens), nationalities/ethnicities/languages (French, Italian, Hispanics) \u2014 in an enumeration of such groups. Strongest on later connectors in lists of 3+ items, e.g. \"Hindus, Muslims[,] and Sikhs\". Lists of other things (fruit, cities, jobs, companies) stay weak.", "fire": [["The festival drew Hindus, Muslims, and Sikhs from across the region.", 0.763], ["Survey respondents included Republicans, Democrats, and Independents.", 1.013], ["The school has students who are French, Italian, and Spanish.", 0.923], ["Neither Christians, Jews, nor Buddhists were exempt from the new rule.", 0.847], ["Outreach targeted Hispanics, Asians, and African Americans in the county.", 0.718]], "near": [["The festival drew bakers, farmers, and teachers from across the region.", 0.0], ["Survey respondents included doctors, lawyers, and engineers.", 0.285], ["The school has desks, chairs, and whiteboards in every room.", 0.0], ["Neither apples, pears, nor plums were exempt from the new rule.", 0.122], ["Outreach targeted Paris, Rome, and Madrid in the county.", 0.0]], "score": 0.9444444444444444, "f1": 0.888888888888889}]}, W=740, X0=8, X1=732, SPEED=3;
+const $=id=>document.getElementById(id), NS="http://www.w3.org/2000/svg";
+const sx=t=>X0+(X1-X0)*t/D.total;
+const mk=(tag,attrs,parent)=>{const n=document.createElementNS(NS,tag);for(const a in attrs)n.setAttribute(a,attrs[a]);parent&&parent.appendChild(n);return n;};
+const blocks=$("rp-blocks"), axis=$("rp-axis");
+mk("line",{x1:X0,x2:X1,y1:46,y2:46,class:"rp-axisline"},axis);
+for(let t=0;t<=30;t+=5){mk("line",{x1:sx(t),x2:sx(t),y1:46,y2:50,class:"rp-axisline"},axis);
+ const tx=mk("text",{x:sx(t),y:62,"text-anchor":"middle",class:"rp-tick"},axis);tx.textContent=t+" s";}
+const rects=D.events.map(e=>{
+ if(e.kind==="mark"){const g=mk("g",{opacity:0},blocks);mk("line",{x1:sx(e.s),x2:sx(e.s),y1:2,y2:44,class:"rp-mark"},g);
+  const tx=mk("text",{x:sx(e.s)+5,y:42,class:"rp-tick"},g);tx.textContent="submit";return g;}
+ const r=mk("rect",{x:sx(e.s),y:e.kind==="llm"?6:32,height:e.kind==="llm"?22:12,width:0,rx:3,class:e.kind==="llm"?"rp-llm":"rp-tool"},blocks);
+ const ti=mk("title",{},r);ti.textContent=e.text.replace(/<[^>]+>/g,"");return r;});
+const log=$("rp-log"), items=D.events.map(e=>{const li=document.createElement("li");li.innerHTML=`<span class="lt">${e.e.toFixed(1)} s</span><i class="sw ${e.kind==="mark"?"mark":e.kind}"></i><span>${e.text}</span>`;li.className="hidden";log.appendChild(li);return li;});
+const llmS=D.events.filter(e=>e.kind==="llm").reduce((a,e)=>a+(e.e-e.s),0), usd=D.events.reduce((a,e)=>a+e.usd,0),
+ fwd=D.events.reduce((a,e)=>a+e.fwd,0), gpu=D.events.reduce((a,e)=>a+e.gpu,0), gpuUsd=gpu/3600*2.5;
+$("rp-take").innerHTML=`Model calls took <b>${Math.round(100*llmS/D.total)}%</b> of the wall time and essentially all of the <b>$${usd.toFixed(3)}</b>. The interp side was ${fwd} tokens through GPT-2 and ${gpu.toFixed(2)} GPU-seconds. On a 32B model with attribution and dictionary training, that second number is the one that grows.`;
+// blind test
+const ex=$("rp-expl"), A0=150, A1=700, amax=1.05, ax=v=>A0+(A1-A0)*Math.min(v,amax)/amax, dots=[];
+D.expl.forEach(E=>{
+ const box=document.createElement("div");box.className="rp-ex";
+ box.innerHTML=`<div class="rp-exh"><div><p class="rp-exn">${E.name}</p><p class="rp-exd" title="${E.full.replace(/"/g,"&quot;")}">“${E.desc}”</p></div><div class="rp-score"><span class="mv">${E.score.toFixed(2)}</span><span class="ml">blind score</span></div></div>`;
+ const svg=mk("svg",{viewBox:"0 0 740 128",role:"img","aria-label":`${E.name}: ${E.fire.filter(f=>f[1]>=0.3).length} of 5 should-fire sentences fire, ${E.near.filter(f=>f[1]>=0.3).length} of 5 near-misses fire`});
+ mk("rect",{x:ax(0.3),y:2,width:A1-ax(0.3),height:92,class:"rp-zone"},svg);
+ [0,0.5,1].forEach(v=>{const t=mk("text",{x:ax(v),y:108,"text-anchor":"middle",class:"rp-tick"},svg);t.textContent=v;});
+ mk("line",{x1:ax(0.3),x2:ax(0.3),y1:2,y2:94,class:"rp-thr"},svg);
+ const tz=mk("text",{x:ax(0.3)+5,y:124,class:"rp-tick"},svg);tz.textContent="fires: at least 30% of its 10th-largest activation on the corpus";
+ [["Should fire",E.fire,26],["Near-miss",E.near,72]].forEach(([lab,arr,y])=>{
+  mk("line",{x1:A0,x2:A1,y1:y,y2:y,class:"rp-axisline"},svg);
+  const t=mk("text",{x:0,y:y+4,class:"rp-rowl"},svg);t.textContent=lab;
+  const n=arr.filter(a=>a[1]>=0.3).length, c=mk("text",{x:740,y:y+4,"text-anchor":"end",class:"rp-cnt"},svg);c.textContent=`${n}/5 fire`;
+  const seen=[];arr.forEach(([s,v])=>{const n0=seen.filter(x=>Math.abs(x-ax(v))<11).length;seen.push(ax(v));const off=[0,-8,8,-16,16][n0];const d=mk("circle",{cx:A0,cy:y+off,r:5.5,class:"rp-dot"},svg);d.dataset.x=ax(v)-A0;
+   const ti=mk("title",{},d);ti.textContent=`${v.toFixed(2)} · ${s}`;dots.push(d);});});
+ box.appendChild(svg);ex.appendChild(box);});
+// animation
+let raf=null,t0=null;
+function frame(T){
+ $("rp-head").setAttribute("x1",sx(T));$("rp-head").setAttribute("x2",sx(T));
+ let u=0,ti=0,to=0,f=0,g=0;
+ D.events.forEach((e,i)=>{
+  if(e.kind==="mark"){rects[i].setAttribute("opacity",T>=e.s?1:0);}
+  else rects[i].setAttribute("width",Math.max(T>=e.s?(e.kind==="tool"?3:0):0,sx(Math.min(T,e.e))-sx(e.s)));
+  items[i].className=T>=e.e?"":(T>=e.s?"run":"hidden");
+  if(T>=e.e){u+=e.usd;ti+=e.tin;to+=e.tout;f+=e.fwd;g+=e.gpu;}});
+ $("m-t").textContent=Math.min(T,D.total).toFixed(1)+" s";$("m-usd").textContent="$"+u.toFixed(4);
+ $("m-tok").textContent=`${(ti/1000).toFixed(1)}k / ${(to/1000).toFixed(1)}k`;$("m-fwd").textContent=f;$("m-gpu").textContent=g.toFixed(2);
+ const done=T>=D.total;$("rp-take").classList.toggle("show",done);$("rp-judge").classList.toggle("show",done);
+ dots.forEach(d=>d.style.transform=done?`translateX(${d.dataset.x}px)`:"translateX(0px)");}
+function tick(now){if(t0===null)t0=now;const T=(now-t0)/1000*SPEED;frame(Math.min(T,D.total));if(T<D.total)raf=requestAnimationFrame(tick);}
+function play(){cancelAnimationFrame(raf);t0=null;frame(0);requestAnimationFrame(()=>{raf=requestAnimationFrame(tick);});}
+$("rp-play").addEventListener("click",play);
+if(matchMedia("(prefers-reduced-motion: reduce)").matches||!("IntersectionObserver" in window)){frame(D.total);}
+else{frame(0);const io=new IntersectionObserver(es=>{if(es[0].isIntersecting){io.disconnect();play();}},{threshold:0.4});io.observe($("replay"));}
+})();
+</script>
 <h3>Explore: results</h3>
 <details><summary>Table: Explore results, measured and scaled to Goodfire's size</summary><div class="d"><table>
 <thead>
